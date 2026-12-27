@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bug Hunter Arena</title>
+<style>
+body{margin:0;background:#120b2e;color:#f4f1ff;font:17px system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:16px;text-align:center}
+h1{font-size:2.8rem;margin:8px;color:#b8ff5c;text-shadow:0 4px 0 #3d2a86}
+.fighters{display:flex;justify-content:space-between;gap:20px}
+.fighter{flex:1;font-size:3.5rem}
+meter{width:100%;height:22px}
+button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:12px 20px;margin:5px;background:#b8ff5c;color:#120b2e;font-weight:800}
+#code button{display:block;width:100%;text-align:left;background:#241757;color:#f4f1ff;font:16px monospace;white-space:pre-wrap;margin:6px 0}
+#code button.pick{background:#ffcf33;color:#120b2e}
+#code button.right{background:#1f9d55;color:#fff}
+#code button.wrong{background:#d62f45;color:#fff}
+#verdict{font-size:1.6rem;font-weight:800;min-height:1.4em}
+#code button:disabled{cursor:default}
+.shake{animation:shake .4s}
+@keyframes shake{25%{transform:translateX(-14px) rotate(-12deg)}75%{transform:translateX(14px) rotate(12deg)}}
+button{box-shadow:0 5px 0 #0008;transition:transform .1s}
+button:hover:enabled{transform:scale(1.04)}button:active{transform:translateY(4px);box-shadow:none}
+#langs button{background:#241757;color:#fff;border:3px solid #6c55d6;font-size:1.3rem;min-width:130px}
+#langs button.on{background:#b8ff5c;color:#120b2e}
+#time{height:10px;background:#ffcf33;border-radius:9px;margin:8px 0;width:0}
+.run{animation:run 30s linear forwards}@keyframes run{from{width:100%}to{width:0}}
+#code button{animation:slide .35s both}@keyframes slide{from{opacity:0;translate:-40px 0}}
+.bit{position:fixed;top:-40px;font-size:28px;pointer-events:none;animation:drop 2.6s ease-in forwards}
+@keyframes drop{to{transform:translateY(110vh) rotate(720deg)}}
+#chase{position:relative;height:80px;font-size:3rem;background:#241757;border-radius:16px;overflow:hidden}
+#chase span{position:absolute;top:4px}#hero{right:10px}
+#monster{left:0;animation:creep linear forwards}
+@keyframes creep{to{left:calc(100% - 100px)}}
+#points{font-size:1.5rem;font-weight:800;color:#ffcf33}
+pre button{display:block;width:100%;text-align:left;font:15px monospace;background:#3a2a80;color:#fff;white-space:pre-wrap}
+body.war{background:#05070d;font-family:ui-monospace,Consolas,monospace}
+body.war h1{color:#ff3b4e;text-shadow:0 0 18px #ff3b4e;letter-spacing:6px;text-transform:uppercase;font-size:2rem}
+#war{width:100%;border:1px solid #ff3b4e;box-shadow:0 0 30px #ff3b4e66}
+body.war #code button{background:#0d1424;border-left:4px solid #3ee6ff;border-radius:2px;box-shadow:none}
+body.war #code button.right{background:#0f6b4a}body.war #code button.wrong{background:#8d1424}body.war #code button.pick{background:#8a6a00;color:#fff}
+body.war #zap{background:#3ee6ff;border-radius:2px}
+body.war h1{display:none}
+body.war #clock,body.war #time{display:none}
+body.war main{max-width:900px}
+</style>
+</head>
+<body>
+<main>
+<h1>Bug Hunter Arena</h1>
+<div class="fighters">
+  <div class="fighter"><div id="youFace">🧑‍💻</div><meter id="you" max="100" value="100" low="35" high="65" optimum="100"></meter><small>You</small></div>
+  <div class="fighter"><div id="themFace">👾</div><meter id="them" max="100" value="100" low="35" high="65" optimum="100"></meter><small>Rival</small></div>
+</div>
+<p id="status" role="status">Tap the line with the bug before your rival does.</p>
+<div id="arena" hidden>
+  <div id="points"></div>
+  <canvas id="war" width="728" height="300" aria-label="A war machine approaching the city"></canvas>
+  <button id="zap" onclick="send({type: 'zap'})"></button>
+</div>
+<div id="verdict" role="status"></div>
+<div id="menu">
+  <p><b>How to play:</b> one line of code has a bug. Tap it before your rival does.<br>
+  A right answer hurts your rival. A wrong answer hurts you. Whoever reaches 0 health loses.<br>
+  🟨 your choice &nbsp; 🟩 correct bug line &nbsp; 🟥 your wrong choice</p>
+  <h2>Which language will you hunt in?</h2>
+  <div id="langs"></div>
+  <p><button id="bot" disabled onclick="join(true)">Fight the bot</button><button id="friend" disabled onclick="join(false)">Fight a friend</button><button id="survive" disabled onclick="survival()">Survival</button><button onclick="museum()">🏛️ Bug Museum</button></p>
+</div>
+<b id="streak"></b><div id="clock" style="font-size:2.4rem;font-weight:800"></div>
+<div id="time"></div>
+<div id="code"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/game`);
+const send = data => socket.readyState === 1 && socket.send(JSON.stringify(data));
+let lang = '', combo = 0, pick = -1, hurtYou = false, hurtThem = false, audio;
+function beep(...notes) {
+  audio ??= new AudioContext();
+  notes.forEach((f, i) => { const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + i * .1;
+    o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(.07, at); g.gain.exponentialRampToValueAtTime(.001, at + .14);
+    o.connect(g).connect(audio.destination); o.start(at); o.stop(at + .15); });
+}
+for (const [key, label] of [['java', '☕ Java'], ['python', '🐍 Python'], ['html', '🌐 HTML'], ['javascript', '⚡ JavaScript'], ['sql', '🗄️ SQL']]) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => { lang = key; [...$('langs').children].forEach(x => x.classList.toggle('on', x === b)); $('bot').disabled = $('friend').disabled = $('survive').disabled = false; beep(600, 900); };
+  $('langs').append(b);
+}
+let ticking;
+function stopClock() { clearInterval(ticking); }
+function startClock(seconds = 30) {
+  stopClock();
+  const end = Date.now() + seconds * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    $('clock').textContent = `⏱️ ${left}s`;
+    $('clock').style.color = left <= 5 ? '#ff5a6e' : '#b8ff5c';
+    if (left <= 5 && left > 0) beep(900);
+    if (left === 0) stopClock();
+  };
+  tick();
+  ticking = setInterval(tick, 1000);
+}
+let current = [];
+const fighters = show => document.querySelector('.fighters').style.display = show ? '' : 'none';
+function showLines(lines) {
+  current = lines;
+  $('code').replaceChildren(...lines.map((line, i) => {
+    const b = document.createElement('button');
+    b.textContent = `${i + 1}  ${line}`;
+    b.style.animationDelay = i * .08 + 's';
+    b.onclick = () => { beep(300); pick = i; b.className = 'pick'; send({type: 'answer', line: i}); [...$('code').children].forEach(x => x.disabled = true); };
+    return b;
+  }));
+}
+function saved() { try { return JSON.parse(localStorage.getItem('museum')) || []; } catch { return []; } }
+function remember(bug, why) {
+  const list = saved().filter(x => x.lines.join() !== current.join());
+  list.unshift({lines: current, bug, why});
+  try { localStorage.setItem('museum', JSON.stringify(list)); } catch {}
+}
+function museum() {
+  document.body.classList.remove('war');
+  $('arena').hidden = true; $('clock').textContent = '';
+  const list = saved();
+  $('verdict').textContent = list.length ? `🏛️ ${list.length} bugs to practise` : '🏛️ No missed bugs yet';
+  $('status').textContent = list.length ? 'Tap the buggy line to take revenge and clear it.' : '';
+  $('code').replaceChildren(...list.map(x => {
+    const card = document.createElement('pre');
+    card.style.cssText = 'text-align:left;background:#241757;padding:12px;border-radius:12px;white-space:pre-wrap';
+    card.append('👻 This one beat you');
+    x.lines.forEach((l, i) => {
+      const b = document.createElement('button');
+      b.textContent = l;
+      b.onclick = () => {
+        if (i !== x.bug) { b.style.background = '#d62f45'; return beep(220, 150); }
+        beep(523, 784, 1046);
+        try { localStorage.setItem('museum', JSON.stringify(saved().filter(y => y.lines.join() !== x.lines.join()))); } catch {}
+        card.textContent = `💥 Squashed! ${x.why}`;
+        card.classList.add('shake');
+      };
+      card.append(b);
+    });
+    return card;
+  }));
+}
+let points = 0, streak = 0;
+const battle = {};
+const NAMES = ['SCOUT DRONE', 'SIEGE WALKER', 'DREADNOUGHT', 'WORLD BREAKER', 'THE NULL TITAN'];
+function deploy(m) {
+  const level = Math.min(4, Math.floor(m.score / 3));
+  Object.assign(battle, {start: performance.now(), seconds: m.seconds, lives: m.lives, level, result: '', at: 0});
+  $('status').textContent = `⚠️ THREAT LEVEL ${level + 1}: ${NAMES[level]}. Shields ${m.lives}/3. Targets destroyed: ${m.score}`;
+}
+function drawWar(t) {
+  requestAnimationFrame(drawWar);
+  if ($('arena').hidden || !battle.start) return;
+  const cv = $('war'); if (cv.height !== 400) cv.height = 400;
+  const g = cv.getContext('2d'), since = t - battle.at, hit = battle.result === 'strike', breach = battle.result === 'breach';
+  if (!battle.result) battle.near = Math.min(1, (t - battle.start) / (battle.seconds * 1000));
+  const n = battle.near || 0, k = .5 + n * .65, x = 570 - n * 260, y = 175 + n * 35 + Math.sin(t / 260) * 4;
+  const poly = (fill, ...q) => { g.fillStyle = fill; g.beginPath(); for (let i = 0; i < q.length; i += 2) g.lineTo(q[i], q[i + 1]); g.closePath(); g.fill(); };
+  const beam = (color, w, ...q) => { g.strokeStyle = color; g.lineWidth = w; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); for (let i = 0; i < q.length; i += 2) g.lineTo(q[i], q[i + 1]); g.stroke(); };
+  const orb = (cx, cy, r, color) => { const f = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, r)); f.addColorStop(0, color); f.addColorStop(1, 'transparent'); g.fillStyle = f; g.fillRect(cx - r, cy - r, r * 2, r * 2); };
+  const metal = (y1, y2) => { const f = g.createLinearGradient(0, y1, 0, y2); f.addColorStop(0, '#77839e'); f.addColorStop(.45, '#333b52'); f.addColorStop(1, '#12162a'); return f; };
+  g.save();
+  if (breach && since < 800) g.translate(Math.random() * 16 - 8, Math.random() * 16 - 8);
+  const sky = g.createLinearGradient(0, 0, 0, 400); sky.addColorStop(0, '#050716'); sky.addColorStop(.6, '#2b1745'); sky.addColorStop(1, n > .7 ? '#c2352b' : '#b5563d');
+  g.fillStyle = sky; g.fillRect(-10, -10, 750, 420);
+  orb(600, 80, 90, '#ffd9a066'); orb(600, 80, 32, '#ffe9c4');
+  for (let i = 0; i < 3; i++) { const sx = 120 + i * 250; poly('#8fd8ff12', sx, 380, sx + Math.sin(t / 1400 + i * 2) * 160 - 30, 0, sx + Math.sin(t / 1400 + i * 2) * 160 + 30, 0); }
+  for (const [color, base, step, tall] of [['#241c44', 340, 37, 90], ['#141230', 370, 55, 110]])
+    for (let i = 0; i < 22; i++) { const h = 50 + i * 71 % tall, bx = i * step - 10; g.fillStyle = color; g.fillRect(bx, base - h, step - 5, h + 70);
+      g.fillStyle = '#ffd76a99'; for (let w = base - h + 8; w < base; w += 14) if ((i * 3 + w) % 5 < 2) g.fillRect(bx + 7, w, 4, 5); }
+  poly('#07080f', 0, 400, 0, 372, 728, 372, 728, 400);
+  if (!(hit && since > 500)) {
+    g.save(); g.translate(x, y); g.scale(k, k);
+    for (const d of [-1, 1]) for (const i of [0, 1]) {
+      const lift = Math.max(0, Math.sin(t / 220 + i * 3 + d)) * 14, kx = d * (105 + i * 45), fx = d * (135 + i * 60);
+      beam('#0b0e1c', 24, d * 45, 10, kx, -45 + i * 30 - lift, fx, 135 - lift); beam('#4a5472', 14, d * 45, 10, kx, -45 + i * 30 - lift, fx, 135 - lift);
+      orb(kx, -45 + i * 30 - lift, 14, '#ff3b4e'); poly('#9aa5bf', fx - 14, 140 - lift, fx, 118 - lift, fx + 14, 140 - lift);
+    }
+    poly(metal(-80, 60), -90, -15, -55, -68, 55, -68, 90, -15, 60, 48, -60, 48);
+    poly(metal(-105, -55), -38, -66, -22, -102, 22, -102, 38, -66);
+    for (const d of [-1, 1]) { poly(metal(-70, 0), d * 70, -40, d * 122, -68, d * 128, -18, d * 86, 0); beam('#1a1f33', 16, d * 112, -42, d * 150, -34); orb(d * 154, -33, 14, '#ff8a3d'); beam('#ff3b4e', 3, d * 50, -38, d * 74, -12); }
+    beam('#ff3b4e', 6, -20, -86, 20, -86); orb(0, -86, 30, '#ff3b4e88');
+    orb(0, -5, 62 + Math.sin(t / 90) * 8, '#ff3b4ecc'); orb(0, -5, 24, '#fff');
+    g.strokeStyle = '#b9c3dd'; g.lineWidth = 4; g.beginPath(); g.arc(0, -5, 32, t / 500, t / 500 + 4.5); g.stroke();
+    g.restore();
+  }
+  for (let i = 0; i < 45; i++) orb((i * 97 + t / 40) % 728, 400 - (i * 53 + t / (18 + i % 7)) % 400, 3 + i % 3, '#ff9a4dcc');
+  poly(metal(330, 400), 20, 400, 34, 355, 96, 355, 110, 400);
+  const aim = Math.atan2(y - 355, x - 65);
+  beam('#8b97b5', 18, 65, 355, 65 + Math.cos(aim) * 62, 355 + Math.sin(aim) * 62); orb(65, 355, 30, '#3ee6ff'); 
+  for (let i = 0; i < battle.lives; i++) { g.strokeStyle = '#3ee6ff77'; g.lineWidth = 3; g.beginPath(); g.arc(65, 390, 100 + i * 14, -1.7, .05); g.stroke(); }
+  const mx = 65 + Math.cos(aim) * 62, my = 355 + Math.sin(aim) * 62;
+  if (hit && since < 1500) {
+    if (since < 500) { beam('#3ee6ff55', 30, mx, my, x, y); beam('#3ee6ff', 12, mx, my, x, y); beam('#fff', 4, mx, my, x, y); orb(x, y, 60, '#fff'); }
+    else { orb(x, y, (since - 500) / 4, '#ffb347cc'); for (let i = 0; i < 50; i++) { const d = (since - 500) * (.12 + i % 6 * .05); orb(x + Math.cos(i * 2.4) * d, y + Math.sin(i * 2.4) * d + d * d / 900, 9 * (1 - since / 1500) + 2, i % 2 ? '#ffd76a' : '#ff5a36'); } }
+  }
+  if (breach && since < 900) { beam('#ff3b4e66', 34, x, y, 65, 355); beam('#ff3b4e', 14, x, y, 65, 355); beam('#fff', 4, x, y, 65, 355); orb(65, 355, 40 + since / 7, '#ff3b4ecc'); }
+  poly('#000a', 0, 0, 728, 0, 728, 44, 0, 44);
+  g.font = 'bold 14px monospace'; g.fillStyle = '#3ee6ff'; g.fillText('SHIELDS ' + '▮'.repeat(battle.lives) + '▯'.repeat(3 - battle.lives), 14, 27);
+  g.fillStyle = '#ff8a94'; g.textAlign = 'right'; g.fillText(hit ? 'TARGET DESTROYED' : breach ? 'SHIELD BREACHED' : `IMPACT ${Math.max(0, Math.ceil(battle.seconds * (1 - n)))}s`, 714, 27);
+  g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText(NAMES[battle.level], 364, 19);
+  g.fillStyle = '#3a1218'; g.fillRect(264, 27, 200, 8); g.fillStyle = '#ff3b4e'; g.fillRect(264, 27, hit && since > 400 ? 0 : 200, 8);
+  g.textAlign = 'start';
+  if (n > .7 && !battle.result && t % 600 < 300) { g.strokeStyle = '#ff3b4e'; g.lineWidth = 10; g.strokeRect(0, 0, 728, 400); }
+  g.restore();
+}
+requestAnimationFrame(drawWar);
+function survival() { points = streak = 0; $('verdict').textContent = ''; beep(400, 600, 800); send({type: 'survival', lang}); }
+function join(bot) { document.body.classList.remove('war'); fighters(true); $('arena').hidden = true; combo = 0; $('verdict').textContent = ''; $('streak').textContent = ''; health({you: 100, them: 100}); $('code').replaceChildren(); beep(400, 600, 800); send({type: 'join', bot, lang}); }
+function health(m) { $('you').value = m.you; $('them').value = m.them; }
+
+socket.onclose = () => $('status').textContent = 'Connection lost. Refresh the page.';
+socket.onmessage = e => {
+  const m = JSON.parse(e.data);
+  if (m.type === 'wait') $('status').textContent = 'Waiting for a friend. Open this page in another tab.';
+  if (m.type === 'round') {
+    fighters(true); $('time').style.animationDuration = '30s';
+    $('menu').hidden = true; health(m); pick = -1; hurtYou = hurtThem = false; $('verdict').textContent = '';
+    $('status').textContent = 'Find the bug!';
+    $('time').className = ''; void $('time').offsetWidth; $('time').className = 'run'; beep(520); startClock();
+    showLines(m.lines);
+  }
+  if (m.type === 'solo') {
+    $('menu').hidden = true; fighters(false); pick = -1; $('verdict').textContent = '';
+    $('status').textContent = `${'❤️'.repeat(m.lives)}  Bugs found: ${m.score}`;
+    showLines(m.lines); beep(520); startClock(m.seconds);
+    $('arena').hidden = false; $('zap').textContent = `⚡ Zap half the safe lines (${m.zaps})`; $('zap').disabled = !m.zaps;
+    const best = Number(localStorage.getItem('best') || 0);
+    $('points').textContent = `${points} points · Best ${best}` + (streak > 1 ? ` · 🔥 x${streak}` : '');
+    document.body.classList.add('war');
+    deploy(m);
+  }
+  if (m.type === 'soloReveal') {
+    stopClock(); $('time').className = '';
+    const found = pick === m.bug;
+    streak = found ? streak + 1 : 0;
+    if (found) points += 100 * streak;
+    const best = Math.max(points, Number(localStorage.getItem('best') || 0));
+    localStorage.setItem('best', best);
+    $('points').textContent = `${points} points · Best ${best}` + (streak > 1 ? ` · 🔥 x${streak}` : '');
+    battle.result = found ? 'strike' : 'breach'; battle.at = performance.now(); battle.lives = m.lives;
+    $('zap').disabled = true;
+    if (!found) remember(m.bug, m.why);
+    found ? beep(660, 880, 1100) : beep(220, 150);
+    [...$('code').children].forEach((b, i) => { b.disabled = true; b.className = i === m.bug ? 'right' : i === pick ? 'wrong' : ''; });
+    $('verdict').textContent = m.over ? `💀 Game over. You found ${m.score} bugs.` : found ? '✅ Bug squashed!' : '❌ You lost a life.';
+    $('status').textContent = `${m.why} ${'❤️'.repeat(m.lives)}`;
+    if (m.over) $('menu').hidden = false;
+  }
+  if (m.type === 'zapped') {
+    m.lines.forEach(i => { const b = $('code').children[i]; b.disabled = true; b.style.opacity = .2; });
+    $('zap').textContent = `⚡ Zap used (${m.zaps} left)`; $('zap').disabled = true; beep(900, 1200, 1500);
+  }
+  if (m.type === 'hit') {
+    if (m.target === 'you') hurtYou = true; else hurtThem = true;
+    const face = $(m.target + 'Face');
+    if (m.target === 'them') { beep(660, 880, 1100); $('streak').textContent = ++combo > 1 ? `🔥 Combo x${combo}` : ''; }
+    else { beep(220, 150); combo = 0; $('streak').textContent = ''; }
+    face.classList.remove('shake'); void face.offsetWidth; face.classList.add('shake');
+    $('status').textContent = m.target === 'them' ? `💥 Rival takes ${m.damage} damage` : `🔥 You take ${m.damage} damage`;
+  }
+  if (m.type === 'reveal') {
+    if (pick !== m.bug) remember(m.bug, m.why);
+    health(m); $('time').className = ''; stopClock();
+    [...$('code').children].forEach((b, i) => { b.disabled = true; b.className = i === m.bug ? 'right' : i === pick ? 'wrong' : ''; });
+    $('verdict').textContent = pick === m.bug ? '✅ You found it first. You win this round!'
+      : pick >= 0 ? (hurtThem ? '❌ Both of you were wrong.' : '❌ Wrong line.') + (hurtThem ? '' : ` Correct was line ${m.bug + 1}.`)
+      : hurtYou ? '👾 Your rival found it first and wins this round.'
+      : '⏱️ Nobody found it in time.';
+    $('status').textContent = `Line ${m.bug + 1}: ${m.why} (Health: you ${m.you}, rival ${m.them})`;
+  }
+  if (m.type === 'over') { $('verdict').textContent = m.won ? '🏆 YOU WIN THE MATCH!' : '💀 Your rival wins the match. Try again?'; $('menu').hidden = false; $('time').className = ''; stopClock(); $('clock').textContent = '';
+    if (!m.won) return beep(330, 247, 196, 147);
+    beep(523, 659, 784, 1046, 1318);
+    for (let i = 0; i < 70; i++) { const d = document.createElement('i'); d.className = 'bit'; d.textContent = ['🎉', '🐞', '✨'][i % 3];
+      d.style.left = Math.random() * 100 + 'vw'; d.style.animationDelay = Math.random() + 's'; document.body.append(d); setTimeout(() => d.remove(), 4000); } }
+};
+</script>
+</body>
+</html>
